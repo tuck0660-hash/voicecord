@@ -1,0 +1,1355 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>VoiceCord — 브라우저 다자간 음성 채팅</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      background-color: #1e1f22;
+      color: #dbdee1;
+      margin: 0;
+      overflow-x: hidden;
+    }
+    .scrollbar-thin::-webkit-scrollbar { width: 6px; height: 6px; }
+    .scrollbar-thin::-webkit-scrollbar-track { background: transparent; }
+    .scrollbar-thin::-webkit-scrollbar-thumb { background: #1a1b1e; border-radius: 9999px; }
+    .speaking-ring {
+      box-shadow: 0 0 0 3px #23a55a, 0 0 18px rgba(35, 165, 90, 0.35);
+    }
+    @keyframes pulse-soft {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.45; }
+    }
+    .animate-pulse-soft { animation: pulse-soft 1.8s infinite; }
+  </style>
+</head>
+<body class="h-screen w-screen flex flex-col overflow-hidden select-none">
+
+  <!-- Toast Container -->
+  <div id="toast-container" class="fixed top-4 right-4 z-50 flex flex-col gap-2 pointer-events-none max-w-xs w-full"></div>
+
+  <!-- Welcome / Lobby Modal (Shown before joining a room) -->
+  <div id="lobby-screen" class="flex-1 flex items-center justify-center p-4 bg-[#1e1f22] overflow-y-auto">
+    <div class="w-full max-w-md bg-[#313338] rounded-2xl shadow-2xl border border-[#3f4147] p-6 sm:p-8">
+      <div class="flex items-center gap-3 mb-6">
+        <div class="w-12 h-12 rounded-2xl bg-[#5865f2] flex items-center justify-center text-white shadow-lg shrink-0">
+          <i data-lucide="headphones" class="w-6 h-6"></i>
+        </div>
+        <div>
+          <h1 class="text-xl font-bold text-white tracking-tight">VoiceCord</h1>
+          <p class="text-xs text-[#949ba4]">초대 링크로 바로 접속하는 다자간 음성 채팅</p>
+        </div>
+      </div>
+
+      <!-- Nickname & Avatar Color -->
+      <div class="mb-5">
+        <label for="nickname-input" class="block text-xs font-semibold uppercase tracking-wider text-[#b5bac1] mb-2">내 닉네임</label>
+        <div class="flex gap-2 items-center">
+          <button id="avatar-color-btn" type="button" title="아바타 색상 변경"
+            class="w-10 h-10 rounded-full shrink-0 flex items-center justify-center text-white font-bold text-sm transition hover:scale-105 cursor-pointer"
+            style="background-color: #5865f2;">나</button>
+          <input id="nickname-input" type="text" maxlength="20" placeholder="닉네임을 입력하세요"
+            class="flex-1 bg-[#1e1f22] text-white placeholder-[#6d6f78] rounded-lg px-3.5 py-2.5 text-sm border border-[#3f4147] focus:outline-none focus:border-[#5865f2] transition" />
+        </div>
+      </div>
+
+      <!-- Tabs: Create vs Join -->
+      <div class="grid grid-cols-2 gap-1.5 p-1 bg-[#1e1f22] rounded-xl mb-5">
+        <button id="tab-create" type="button"
+          class="py-2 rounded-lg text-sm font-semibold transition bg-[#5865f2] text-white">방 만들기</button>
+        <button id="tab-join" type="button"
+          class="py-2 rounded-lg text-sm font-semibold transition text-[#b5bac1] hover:text-white">초대 코드로 입장</button>
+      </div>
+
+      <!-- Create Room Panel -->
+      <div id="panel-create" class="space-y-4">
+        <div>
+          <label for="room-name-input" class="block text-xs font-semibold uppercase tracking-wider text-[#b5bac1] mb-2">음성 채널 이름</label>
+          <input id="room-name-input" type="text" maxlength="30" value="자유 음성방" placeholder="예: 게임 대기실, 팀 회의"
+            class="w-full bg-[#1e1f22] text-white placeholder-[#6d6f78] rounded-lg px-3.5 py-2.5 text-sm border border-[#3f4147] focus:outline-none focus:border-[#5865f2]" />
+        </div>
+        <button id="create-room-btn" type="button"
+          class="w-full py-3 rounded-xl bg-[#5865f2] hover:bg-[#4752c4] active:scale-[0.99] text-white font-semibold text-sm flex items-center justify-center gap-2 transition shadow-lg cursor-pointer">
+          <i data-lucide="plus-circle" class="w-4 h-4"></i>
+          <span>음성방 만들고 입장하기</span>
+        </button>
+      </div>
+
+      <!-- Join Room Panel -->
+      <div id="panel-join" class="space-y-4 hidden">
+        <div>
+          <label for="join-code-input" class="block text-xs font-semibold uppercase tracking-wider text-[#b5bac1] mb-2">초대 코드 또는 링크</label>
+          <input id="join-code-input" type="text" placeholder="예: vc-8492a1 또는 초대 URL"
+            class="w-full bg-[#1e1f22] text-white placeholder-[#6d6f78] rounded-lg px-3.5 py-2.5 text-sm border border-[#3f4147] focus:outline-none focus:border-[#5865f2]" />
+        </div>
+        <button id="join-room-btn" type="button"
+          class="w-full py-3 rounded-xl bg-[#23a55a] hover:bg-[#1e8e4c] active:scale-[0.99] text-white font-semibold text-sm flex items-center justify-center gap-2 transition shadow-lg cursor-pointer">
+          <i data-lucide="log-in" class="w-4 h-4"></i>
+          <span>초대받은 방에 입장하기</span>
+        </button>
+      </div>
+
+      <div class="mt-6 pt-4 border-t border-[#3f4147] flex items-center justify-between text-xs text-[#949ba4]">
+        <span class="flex items-center gap-1.5">
+          <span class="w-2 h-2 rounded-full bg-[#23a55a]"></span>
+          WebRTC P2P + 무료 클라우드 시그널링
+        </span>
+        <div class="flex items-center gap-3">
+          <button id="lobby-mic-settings-btn" type="button" class="text-[#b5bac1] hover:text-white hover:underline font-medium cursor-pointer">
+            권한 설정
+          </button>
+          <button id="mic-pretest-btn" type="button" class="text-[#00a8fc] hover:underline font-medium cursor-pointer">
+            마이크 테스트
+          </button>
+        </div>
+      </div>
+
+      <!-- Pre-test Meter -->
+      <div id="pretest-box" class="hidden mt-3 p-3 rounded-xl bg-[#1e1f22] border border-[#3f4147]">
+        <div class="flex items-center justify-between text-xs mb-1.5">
+          <span id="pretest-status" class="text-[#b5bac1]">마이크 입력 감지 중...</span>
+          <button id="pretest-stop-btn" type="button" class="text-[#da373c] hover:underline cursor-pointer">중지</button>
+        </div>
+        <div class="w-full h-2 bg-[#313338] rounded-full overflow-hidden">
+          <div id="pretest-bar" class="h-full bg-[#23a55a] transition-all duration-75" style="width: 0%;"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Main Discord-like App Screen (Hidden until room joined) -->
+  <div id="app-screen" class="hidden flex-1 flex flex-col md:flex-row h-full overflow-hidden">
+
+    <!-- Top Mobile Bar -->
+    <header class="md:hidden flex items-center justify-between px-3 py-2.5 bg-[#2b2d31] border-b border-[#1e1f22] shrink-0">
+      <div class="flex items-center gap-2 min-w-0">
+        <i data-lucide="volume-2" class="w-5 h-5 text-[#23a55a] shrink-0"></i>
+        <span id="mobile-room-title" class="font-bold text-white text-sm truncate">자유 음성방</span>
+      </div>
+      <div class="flex items-center gap-1.5">
+        <button id="mobile-invite-btn" type="button" class="px-2.5 py-1.5 rounded-lg bg-[#5865f2] text-white text-xs font-semibold flex items-center gap-1 cursor-pointer">
+          <i data-lucide="user-plus" class="w-3.5 h-3.5"></i>
+          <span>초대</span>
+        </button>
+        <button id="mobile-chat-toggle" type="button" class="p-1.5 rounded-lg bg-[#313338] text-[#b5bac1] hover:text-white cursor-pointer relative">
+          <i data-lucide="message-square" class="w-4 h-4"></i>
+          <span id="mobile-unread-dot" class="hidden absolute top-1 right-1 w-2 h-2 rounded-full bg-[#da373c]"></span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Left Sidebar (Channels & Voice Status) -->
+    <aside class="hidden md:flex md:w-64 bg-[#2b2d31] flex-col border-r border-[#1e1f22] shrink-0">
+      <!-- Server Header -->
+      <div class="h-12 px-4 flex items-center justify-between border-b border-[#1e1f22] shrink-0">
+        <div class="flex items-center gap-2 min-w-0">
+          <div class="w-6 h-6 rounded-md bg-[#5865f2] flex items-center justify-center text-white shrink-0">
+            <i data-lucide="headphones" class="w-3.5 h-3.5"></i>
+          </div>
+          <span class="font-bold text-white text-sm truncate">VoiceCord 서버</span>
+        </div>
+        <button id="sidebar-invite-btn" type="button" title="친구 초대하기"
+          class="p-1.5 rounded-md text-[#b5bac1] hover:text-white hover:bg-[#35373c] transition cursor-pointer">
+          <i data-lucide="user-plus" class="w-4 h-4"></i>
+        </button>
+      </div>
+
+      <!-- Channel List -->
+      <div class="flex-1 overflow-y-auto scrollbar-thin p-2 space-y-4">
+        <div>
+          <div class="px-2 py-1 text-[11px] font-semibold uppercase tracking-wider text-[#949ba4] flex items-center justify-between">
+            <span>음성 채널</span>
+          </div>
+          <div class="mt-1 space-y-0.5">
+            <div class="flex items-center justify-between px-2.5 py-2 rounded-md bg-[#404249] text-white text-sm font-medium">
+              <div class="flex items-center gap-2 min-w-0">
+                <i data-lucide="volume-2" class="w-4 h-4 text-[#23a55a] shrink-0"></i>
+                <span id="sidebar-room-name" class="truncate">자유 음성방</span>
+              </div>
+              <span id="sidebar-member-count" class="text-xs px-1.5 py-0.5 rounded bg-[#1e1f22] text-[#b5bac1]">1</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Invite Code Card -->
+        <div class="mx-1 p-3 rounded-xl bg-[#1e1f22] border border-[#3f4147] space-y-2">
+          <div class="text-[11px] font-semibold uppercase tracking-wider text-[#949ba4]">초대 코드</div>
+          <div class="flex items-center justify-between gap-2">
+            <code id="sidebar-room-code" class="text-xs font-mono text-[#00a8fc] truncate select-all">vc-000000</code>
+            <button id="copy-code-btn" type="button" class="px-2 py-1 rounded bg-[#5865f2] hover:bg-[#4752c4] text-white text-xs font-medium shrink-0 cursor-pointer">
+              복사
+            </button>
+          </div>
+          <button id="open-invite-modal-btn" type="button"
+            class="w-full py-1.5 rounded-lg bg-[#313338] hover:bg-[#3f4147] text-xs font-medium text-[#dbdee1] transition cursor-pointer">
+            초대 링크 공유하기
+          </button>
+        </div>
+      </div>
+
+      <!-- Connection Status Bar -->
+      <div class="px-3 py-2 bg-[#232428] border-t border-[#1e1f22] flex items-center justify-between">
+        <div class="min-w-0">
+          <div class="flex items-center gap-1.5">
+            <span id="conn-dot" class="w-2 h-2 rounded-full bg-[#23a55a] animate-pulse-soft"></span>
+            <span id="conn-label" class="text-xs font-semibold text-[#23a55a] truncate">음성 연결됨</span>
+          </div>
+          <div id="conn-sublabel" class="text-[11px] text-[#949ba4] truncate">PeerJS 클라우드 시그널링</div>
+        </div>
+        <button id="disconnect-btn" type="button" title="통화 나가기"
+          class="p-2 rounded-lg text-[#b5bac1] hover:text-white hover:bg-[#da373c] transition cursor-pointer">
+          <i data-lucide="phone-off" class="w-4 h-4"></i>
+        </button>
+      </div>
+
+      <!-- Current User Dock -->
+      <div class="h-14 px-2.5 bg-[#232428] border-t border-[#1e1f22] flex items-center justify-between gap-2 shrink-0">
+        <div class="flex items-center gap-2 min-w-0">
+          <div id="dock-avatar" class="w-8 h-8 rounded-full flex items-center justify-center text-white text-xs font-bold shrink-0" style="background-color: #5865f2;">나</div>
+          <div class="min-w-0">
+            <div id="dock-nickname" class="text-xs font-semibold text-white truncate">사용자</div>
+            <div id="dock-status" class="text-[11px] text-[#949ba4] truncate">마이크 켜짐</div>
+          </div>
+        </div>
+        <div class="flex items-center gap-1 shrink-0">
+          <button id="mute-btn" type="button" title="마이크 음소거"
+            class="p-1.5 rounded-md text-[#b5bac1] hover:text-white hover:bg-[#35373c] transition cursor-pointer">
+            <i id="mute-icon" data-lucide="mic" class="w-4 h-4"></i>
+          </button>
+          <button id="deafen-btn" type="button" title="스피커 음소거"
+            class="p-1.5 rounded-md text-[#b5bac1] hover:text-white hover:bg-[#35373c] transition cursor-pointer">
+            <i id="deafen-icon" data-lucide="headphones" class="w-4 h-4"></i>
+          </button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Center Voice Stage -->
+    <main class="flex-1 flex flex-col bg-[#313338] min-w-0 overflow-hidden relative">
+      <!-- Desktop Top Toolbar -->
+      <div class="hidden md:flex h-12 px-4 items-center justify-between border-b border-[#26272d] shrink-0">
+        <div class="flex items-center gap-2 min-w-0">
+          <i data-lucide="volume-2" class="w-5 h-5 text-[#949ba4]"></i>
+          <h2 id="stage-room-title" class="font-bold text-white text-sm truncate">자유 음성방</h2>
+          <span class="text-xs text-[#949ba4] hidden lg:inline">• 초대한 친구와 실시간 음성 통화</span>
+        </div>
+        <div class="flex items-center gap-2">
+          <button id="desktop-invite-btn" type="button"
+            class="px-3 py-1.5 rounded-lg bg-[#5865f2] hover:bg-[#4752c4] text-white text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer">
+            <i data-lucide="user-plus" class="w-3.5 h-3.5"></i>
+            <span>친구 초대</span>
+          </button>
+          <button id="desktop-chat-toggle" type="button"
+            class="px-3 py-1.5 rounded-lg bg-[#2b2d31] hover:bg-[#3f4147] text-[#dbdee1] text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer">
+            <i data-lucide="message-square" class="w-3.5 h-3.5"></i>
+            <span>채팅</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Mode / Mic Notice Banner (Shown if mic blocked or offline preview) -->
+      <div id="mode-banner" class="hidden px-4 py-2 bg-[#4e3a1e] border-b border-[#f0b232]/30 text-[#f8d078] text-xs flex items-center justify-between gap-2 shrink-0">
+        <div class="flex items-center gap-2">
+          <i data-lucide="info" class="w-4 h-4 shrink-0"></i>
+          <span id="mode-banner-text">마이크 권한이 차단되어 듣기/테스트 모드로 연결되었습니다.</span>
+        </div>
+        <div class="flex items-center gap-1.5 shrink-0">
+          <button id="banner-mic-settings-btn" type="button" class="px-2 py-1 rounded bg-[#313338] text-[#f8d078] border border-[#f0b232]/40 font-semibold cursor-pointer">
+            권한 설정
+          </button>
+          <button id="retry-mic-btn" type="button" class="px-2 py-1 rounded bg-[#f0b232] text-[#1e1f22] font-semibold cursor-pointer">
+            마이크 다시 연결
+          </button>
+        </div>
+      </div>
+
+      <!-- Participants Grid -->
+      <div class="flex-1 overflow-y-auto scrollbar-thin p-4 sm:p-6 flex flex-col">
+        <div id="participants-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 my-auto max-w-5xl w-full mx-auto">
+          <!-- Participant cards rendered dynamically -->
+        </div>
+      </div>
+
+      <!-- Bottom Floating Voice Controls (Always accessible on mobile & desktop) -->
+      <div class="p-3 sm:p-4 bg-[#2b2d31]/90 border-t border-[#1e1f22] flex items-center justify-center gap-3 shrink-0">
+        <button id="stage-mute-btn" type="button"
+          class="w-11 h-11 rounded-full bg-[#313338] hover:bg-[#3f4147] text-white flex items-center justify-center transition cursor-pointer"
+          title="마이크 켜기/끄기">
+          <i id="stage-mute-icon" data-lucide="mic" class="w-5 h-5"></i>
+        </button>
+        <button id="stage-deafen-btn" type="button"
+          class="w-11 h-11 rounded-full bg-[#313338] hover:bg-[#3f4147] text-white flex items-center justify-center transition cursor-pointer"
+          title="스피커 켜기/끄기">
+          <i id="stage-deafen-icon" data-lucide="headphones" class="w-5 h-5"></i>
+        </button>
+        <button id="stage-mic-settings-btn" type="button"
+          class="w-11 h-11 rounded-full bg-[#313338] hover:bg-[#3f4147] text-white flex items-center justify-center transition cursor-pointer"
+          title="마이크 권한 및 장치 설정">
+          <i data-lucide="settings" class="w-5 h-5"></i>
+        </button>
+        <button id="stage-invite-btn" type="button"
+          class="px-4 h-11 rounded-full bg-[#5865f2] hover:bg-[#4752c4] text-white text-sm font-semibold flex items-center gap-2 transition cursor-pointer">
+          <i data-lucide="share-2" class="w-4 h-4"></i>
+          <span>초대 링크</span>
+        </button>
+        <button id="stage-leave-btn" type="button"
+          class="w-11 h-11 rounded-full bg-[#da373c] hover:bg-[#b82d31] text-white flex items-center justify-center transition cursor-pointer"
+          title="음성방 나가기">
+          <i data-lucide="phone-off" class="w-5 h-5"></i>
+        </button>
+      </div>
+    </main>
+
+    <!-- Right Text Chat Panel -->
+    <aside id="chat-panel" class="hidden md:flex md:w-72 lg:w-80 bg-[#2b2d31] flex-col border-l border-[#1e1f22] shrink-0">
+      <div class="h-12 px-4 flex items-center justify-between border-b border-[#1e1f22] shrink-0">
+        <div class="flex items-center gap-2">
+          <i data-lucide="hash" class="w-4 h-4 text-[#949ba4]"></i>
+          <span class="font-bold text-white text-sm">음성방 채팅</span>
+        </div>
+        <button id="close-chat-btn" type="button" class="md:hidden p-1 text-[#949ba4] hover:text-white cursor-pointer">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+      <div id="chat-messages" class="flex-1 overflow-y-auto scrollbar-thin p-3 space-y-3 text-sm">
+        <div class="text-xs text-[#949ba4] bg-[#1e1f22]/70 rounded-lg p-2.5">
+          음성방에 입장했습니다. 통화 중 링크나 메시지를 자유롭게 주고받을 수 있습니다.
+        </div>
+      </div>
+      <form id="chat-form" class="p-3 border-t border-[#1e1f22] flex gap-2 shrink-0">
+        <input id="chat-input" type="text" placeholder="메시지 보내기..." autocomplete="off"
+          class="flex-1 bg-[#1e1f22] text-white placeholder-[#6d6f78] rounded-lg px-3 py-2 text-sm border border-[#3f4147] focus:outline-none focus:border-[#5865f2]" />
+        <button type="submit" class="px-3 py-2 rounded-lg bg-[#5865f2] hover:bg-[#4752c4] text-white text-sm font-semibold cursor-pointer">
+          전송
+        </button>
+      </form>
+    </aside>
+  </div>
+
+  <!-- Invite Modal -->
+  <div id="invite-modal" class="hidden fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
+    <div class="w-full max-w-md bg-[#313338] rounded-2xl border border-[#3f4147] shadow-2xl p-6 space-y-4">
+      <div class="flex items-center justify-between">
+        <h3 class="text-lg font-bold text-white">친구 초대하기</h3>
+        <button id="close-invite-modal" type="button" class="p-1 text-[#949ba4] hover:text-white cursor-pointer">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+      <p class="text-xs text-[#b5bac1] leading-relaxed">
+        아래 <strong>초대 코드</strong> 또는 <strong>초대 링크</strong>를 친구에게 보내면 같은 음성방에 바로 접속할 수 있습니다.
+      </p>
+      <div class="space-y-3">
+        <div>
+          <label class="block text-[11px] font-semibold uppercase tracking-wider text-[#949ba4] mb-1">초대 코드</label>
+          <div class="flex gap-2">
+            <input id="modal-invite-code" type="text" readonly
+              class="flex-1 bg-[#1e1f22] text-[#00a8fc] font-mono text-sm rounded-lg px-3 py-2 border border-[#3f4147] select-all" />
+            <button id="modal-copy-code" type="button"
+              class="px-3.5 py-2 rounded-lg bg-[#5865f2] hover:bg-[#4752c4] text-white text-xs font-semibold cursor-pointer">
+              복사
+            </button>
+          </div>
+        </div>
+        <div>
+          <label class="block text-[11px] font-semibold uppercase tracking-wider text-[#949ba4] mb-1">초대 링크</label>
+          <div class="flex gap-2">
+            <input id="modal-invite-link" type="text" readonly
+              class="flex-1 bg-[#1e1f22] text-[#dbdee1] text-xs rounded-lg px-3 py-2 border border-[#3f4147] select-all" />
+            <button id="modal-copy-link" type="button"
+              class="px-3.5 py-2 rounded-lg bg-[#23a55a] hover:bg-[#1e8e4c] text-white text-xs font-semibold cursor-pointer">
+              링크 복사
+            </button>
+          </div>
+        </div>
+      </div>
+      <div class="p-3 rounded-xl bg-[#2b2d31] text-[11px] text-[#949ba4] leading-relaxed">
+        팁: 이 HTML 파일을 무료 정적 호스팅(GitHub Pages, Cloudflare Pages, Vercel)에 올리면 어디서나 초대 링크 클릭만으로 접속할 수 있습니다.
+      </div>
+    </div>
+  </div>
+
+  <!-- Mic Permission & Device Settings Modal -->
+  <div id="mic-settings-modal" class="hidden fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
+    <div class="w-full max-w-md bg-[#313338] rounded-2xl border border-[#3f4147] shadow-2xl p-6 space-y-4">
+      <div class="flex items-center justify-between">
+        <div class="flex items-center gap-2">
+          <i data-lucide="mic" class="w-5 h-5 text-[#5865f2]"></i>
+          <h3 class="text-lg font-bold text-white">마이크 권한 및 장치 설정</h3>
+        </div>
+        <button id="close-mic-settings-modal" type="button" class="p-1 text-[#949ba4] hover:text-white cursor-pointer">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+      <!-- Status Badges -->
+      <div class="grid grid-cols-2 gap-2 text-xs">
+        <div class="p-2.5 rounded-xl bg-[#1e1f22] border border-[#3f4147]">
+          <div class="text-[#949ba4] text-[11px] mb-0.5">접속 환경</div>
+          <div id="mic-env-status" class="font-semibold text-white">확인 중...</div>
+        </div>
+        <div class="p-2.5 rounded-xl bg-[#1e1f22] border border-[#3f4147]">
+          <div class="text-[#949ba4] text-[11px] mb-0.5">마이크 권한</div>
+          <div id="mic-perm-status" class="font-semibold text-white">확인 중...</div>
+        </div>
+      </div>
+
+      <!-- Device Select -->
+      <div>
+        <label for="mic-device-select" class="block text-[11px] font-semibold uppercase tracking-wider text-[#949ba4] mb-1.5">입력 장치 (마이크)</label>
+        <select id="mic-device-select"
+          class="w-full bg-[#1e1f22] text-white text-xs rounded-lg px-3 py-2.5 border border-[#3f4147] focus:outline-none focus:border-[#5865f2]">
+          <option value="">기본 마이크</option>
+        </select>
+      </div>
+
+      <!-- Request / Reconnect Button -->
+      <button id="request-mic-perm-btn" type="button"
+        class="w-full py-2.5 rounded-xl bg-[#5865f2] hover:bg-[#4752c4] text-white text-sm font-semibold flex items-center justify-center gap-2 transition cursor-pointer">
+        <i data-lucide="shield-check" class="w-4 h-4"></i>
+        <span>마이크 권한 요청 / 다시 연결</span>
+      </button>
+
+      <!-- Guide Box -->
+      <div id="mic-guide-box" class="p-3 rounded-xl bg-[#2b2d31] border border-[#3f4147] text-xs text-[#b5bac1] space-y-1.5 leading-relaxed">
+        <div class="font-semibold text-white">권한이 안 뜰 때 확인 방법</div>
+        <ul class="list-disc pl-4 space-y-1 text-[11px]">
+          <li><strong>HTTPS 배포 필수:</strong> HTML 파일을 PC에서 직접(<code>file://</code>) 열거나 미리보기 창에서 열면 브라우저가 마이크를 차단합니다. GitHub Pages, Vercel, Netlify 등 <strong>https://</strong> 주소로 배포해 접속하세요.</li>
+          <li><strong>주소창 권한 허용:</strong> 브라우저 주소창 왼쪽의 <strong>자물쇠(또는 설정) 아이콘 → 마이크 → 허용</strong>으로 바꾼 뒤 위 버튼을 누르세요.</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+
+  <!-- Hidden Audio Elements Container -->
+  <div id="remote-audio-container" class="hidden"></div>
+
+  <script>
+    (function () {
+      const AVATAR_COLORS = ['#5865f2', '#23a55a', '#f0b232', '#eb459e', '#00a8fc', '#ed4245', '#9b59b6'];
+
+      const state = {
+        nickname: '사용자_' + Math.floor(100 + Math.random() * 900),
+        color: AVATAR_COLORS[0],
+        roomId: '',
+        roomName: '자유 음성방',
+        isHost: false,
+        muted: false,
+        deafened: false,
+        speaking: false,
+        micAvailable: false,
+        selectedDeviceId: '',
+        localStream: null,
+        audioCtx: null,
+        analyser: null,
+        vadTimer: null,
+        pretestStream: null,
+        pretestTimer: null,
+        peer: null,
+        myPeerId: '',
+        dataConns: new Map(), // peerId -> DataConnection
+        mediaCalls: new Map(), // peerId -> MediaConnection
+        participants: new Map(), // peerId -> { id, nickname, color, muted, deafened, speaking, volume, isSelf }
+        chatOpenMobile: false
+      };
+
+      // DOM helpers
+      const $ = (id) => document.getElementById(id);
+
+      function showToast(msg, type = 'info') {
+        const colors = {
+          info: 'bg-[#2b2d31] border-[#5865f2] text-white',
+          success: 'bg-[#1e3a29] border-[#23a55a] text-[#a7f3d0]',
+          warn: 'bg-[#3d2e17] border-[#f0b232] text-[#fde68a]',
+          error: 'bg-[#3f1d20] border-[#da373c] text-[#fecaca]'
+        };
+        const el = document.createElement('div');
+        el.className = `pointer-events-auto px-3.5 py-2.5 rounded-xl border text-xs font-medium shadow-xl transition-all ${colors[type] || colors.info}`;
+        el.textContent = msg;
+        $('toast-container').appendChild(el);
+        setTimeout(() => {
+          el.style.opacity = '0';
+          setTimeout(() => el.remove(), 250);
+        }, 3200);
+      }
+
+      function copyText(text, label) {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(() => {
+            showToast(`${label} 복사 완료!`, 'success');
+          }).catch(() => fallbackCopy(text, label));
+        } else {
+          fallbackCopy(text, label);
+        }
+      }
+
+      function fallbackCopy(text, label) {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        try {
+          document.execCommand('copy');
+          showToast(`${label} 복사 완료!`, 'success');
+        } catch (e) {
+          showToast('복사에 실패했습니다. 직접 선택해 복사해 주세요.', 'warn');
+        }
+        ta.remove();
+      }
+
+      function generateRoomCode() {
+        const chars = 'abcdefghjkmnpqrstuvwxyz23456789';
+        let code = 'vc-';
+        for (let i = 0; i < 6; i++) code += chars[Math.floor(Math.random() * chars.length)];
+        return code;
+      }
+
+      function parseRoomCode(input) {
+        const raw = (input || '').trim();
+        if (!raw) return '';
+        try {
+          if (raw.includes('http://') || raw.includes('https://')) {
+            const url = new URL(raw);
+            const r = url.searchParams.get('room');
+            if (r) return r.trim();
+          }
+        } catch (e) {}
+        if (raw.includes('room=')) {
+          const m = raw.match(/room=([a-zA-Z0-9_-]+)/);
+          if (m) return m[1];
+        }
+        return raw;
+      }
+
+      function getInviteLink() {
+        try {
+          const url = new URL(window.location.href);
+          url.searchParams.set('room', state.roomId);
+          return url.toString();
+        } catch (e) {
+          return `?room=${state.roomId}`;
+        }
+      }
+
+      // Load saved preferences
+      function loadPrefs() {
+        try {
+          const savedName = localStorage.getItem('vc_nickname');
+          const savedColor = localStorage.getItem('vc_color');
+          if (savedName) state.nickname = savedName;
+          if (savedColor && AVATAR_COLORS.includes(savedColor)) state.color = savedColor;
+        } catch (e) {}
+        $('nickname-input').value = state.nickname;
+        updateAvatarPreview();
+      }
+
+      function savePrefs() {
+        try {
+          localStorage.setItem('vc_nickname', state.nickname);
+          localStorage.setItem('vc_color', state.color);
+        } catch (e) {}
+      }
+
+      function updateAvatarPreview() {
+        const btn = $('avatar-color-btn');
+        btn.style.backgroundColor = state.color;
+        btn.textContent = (state.nickname || '나').slice(0, 1).toUpperCase();
+      }
+
+      // Lobby Tabs
+      function switchLobbyTab(mode) {
+        const createBtn = $('tab-create');
+        const joinBtn = $('tab-join');
+        if (mode === 'create') {
+          createBtn.className = 'py-2 rounded-lg text-sm font-semibold transition bg-[#5865f2] text-white cursor-pointer';
+          joinBtn.className = 'py-2 rounded-lg text-sm font-semibold transition text-[#b5bac1] hover:text-white cursor-pointer';
+          $('panel-create').classList.remove('hidden');
+          $('panel-join').classList.add('hidden');
+        } else {
+          joinBtn.className = 'py-2 rounded-lg text-sm font-semibold transition bg-[#23a55a] text-white cursor-pointer';
+          createBtn.className = 'py-2 rounded-lg text-sm font-semibold transition text-[#b5bac1] hover:text-white cursor-pointer';
+          $('panel-join').classList.remove('hidden');
+          $('panel-create').classList.add('hidden');
+        }
+      }
+
+      // Mic Pretest
+      async function startPretest() {
+        stopPretest();
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+          showToast('이 브라우저 환경에서는 마이크 접근이 제한되어 있습니다.', 'warn');
+          return;
+        }
+        try {
+          const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          state.pretestStream = stream;
+          $('pretest-box').classList.remove('hidden');
+          const ctx = new (window.AudioContext || window.webkitAudioContext)();
+          const src = ctx.createMediaStreamSource(stream);
+          const analyser = ctx.createAnalyser();
+          analyser.fftSize = 256;
+          src.connect(analyser);
+          const data = new Uint8Array(analyser.frequencyBinCount);
+          state.pretestTimer = setInterval(() => {
+            analyser.getByteFrequencyData(data);
+            const avg = data.reduce((a, b) => a + b, 0) / data.length;
+            const pct = Math.min(100, Math.round(avg * 2.2));
+            $('pretest-bar').style.width = pct + '%';
+          }, 60);
+        } catch (err) {
+          showToast('마이크 권한을 허용해 주세요.', 'warn');
+        }
+      }
+
+      function stopPretest() {
+        if (state.pretestTimer) {
+          clearInterval(state.pretestTimer);
+          state.pretestTimer = null;
+        }
+        if (state.pretestStream) {
+          state.pretestStream.getTracks().forEach((t) => t.stop());
+          state.pretestStream = null;
+        }
+        $('pretest-box').classList.add('hidden');
+        $('pretest-bar').style.width = '0%';
+      }
+
+      async function refreshMicStatusUI() {
+        const isSecure = window.isSecureContext;
+        const proto = window.location.protocol;
+        if (proto === 'file:') {
+          $('mic-env-status').textContent = '로컬 파일 (차단됨)';
+          $('mic-env-status').className = 'font-semibold text-[#f87171]';
+        } else if (!isSecure) {
+          $('mic-env-status').textContent = '비보안 HTTP (차단됨)';
+          $('mic-env-status').className = 'font-semibold text-[#f87171]';
+        } else {
+          $('mic-env-status').textContent = '보안 환경 (HTTPS/정상)';
+          $('mic-env-status').className = 'font-semibold text-[#4ade80]';
+        }
+
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+          $('mic-perm-status').textContent = '브라우저/미리보기 제한';
+          $('mic-perm-status').className = 'font-semibold text-[#f0b232]';
+          return;
+        }
+
+        try {
+          if (navigator.permissions && navigator.permissions.query) {
+            const res = await navigator.permissions.query({ name: 'microphone' });
+            if (res.state === 'granted') {
+              $('mic-perm-status').textContent = '허용됨';
+              $('mic-perm-status').className = 'font-semibold text-[#4ade80]';
+            } else if (res.state === 'denied') {
+              $('mic-perm-status').textContent = '차단됨 (주소창에서 허용 필요)';
+              $('mic-perm-status').className = 'font-semibold text-[#f87171]';
+            } else {
+              $('mic-perm-status').textContent = '요청 대기 (버튼 클릭 시 팝업)';
+              $('mic-perm-status').className = 'font-semibold text-[#f0b232]';
+            }
+          } else {
+            $('mic-perm-status').textContent = state.micAvailable ? '연결됨' : '확인 필요';
+            $('mic-perm-status').className = state.micAvailable ? 'font-semibold text-[#4ade80]' : 'font-semibold text-[#f0b232]';
+          }
+        } catch (e) {
+          $('mic-perm-status').textContent = state.micAvailable ? '연결됨' : '요청 필요';
+          $('mic-perm-status').className = state.micAvailable ? 'font-semibold text-[#4ade80]' : 'font-semibold text-[#f0b232]';
+        }
+
+        // Populate audio input devices
+        try {
+          const devices = await navigator.mediaDevices.enumerateDevices();
+          const mics = devices.filter((d) => d.kind === 'audioinput');
+          const sel = $('mic-device-select');
+          sel.innerHTML = '';
+          if (mics.length === 0) {
+            const opt = document.createElement('option');
+            opt.value = '';
+            opt.textContent = '감지된 마이크 없음 (권한 허용 후 표시)';
+            sel.appendChild(opt);
+          } else {
+            mics.forEach((m, idx) => {
+              const opt = document.createElement('option');
+              opt.value = m.deviceId;
+              opt.textContent = m.label || `마이크 ${idx + 1}`;
+              if (m.deviceId === state.selectedDeviceId) opt.selected = true;
+              sel.appendChild(opt);
+            });
+          }
+        } catch (e) {}
+      }
+
+      function openMicSettingsModal() {
+        $('mic-settings-modal').classList.remove('hidden');
+        refreshMicStatusUI();
+      }
+
+      // Initialize local microphone for room
+      async function initLocalAudio() {
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+          state.micAvailable = false;
+          $('mode-banner').classList.remove('hidden');
+          $('mode-banner-text').textContent = '미리보기 환경이거나 HTTPS가 아니어서 마이크가 제한되었습니다. 배포된 HTTPS 주소로 접속해 주세요.';
+          return null;
+        }
+        try {
+          const audioConstraint = {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true
+          };
+          if (state.selectedDeviceId) {
+            audioConstraint.deviceId = { exact: state.selectedDeviceId };
+          }
+          const stream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraint });
+          if (state.localStream) {
+            state.localStream.getTracks().forEach((t) => t.stop());
+          }
+          state.localStream = stream;
+          state.micAvailable = true;
+          $('mode-banner').classList.add('hidden');
+          setupVAD(stream);
+          applyAudioState();
+          // Replace track in active calls if already in room
+          const newTrack = stream.getAudioTracks()[0];
+          if (newTrack) {
+            state.mediaCalls.forEach((call) => {
+              if (call.peerConnection) {
+                const sender = call.peerConnection.getSenders().find((s) => s.track && s.track.kind === 'audio');
+                if (sender) sender.replaceTrack(newTrack).catch(() => {});
+              }
+            });
+          }
+          refreshMicStatusUI();
+          return stream;
+        } catch (err) {
+          state.micAvailable = false;
+          $('mode-banner').classList.remove('hidden');
+          if (err && err.name === 'NotFoundError') {
+            $('mode-banner-text').textContent = '연결된 마이크 장치를 찾을 수 없습니다. 장치 연결을 확인해 주세요.';
+          } else if (!window.isSecureContext) {
+            $('mode-banner-text').textContent = 'HTTPS 환경이 아니어서 마이크 권한이 차단되었습니다. 웹에 배포 후 접속해 주세요.';
+          } else {
+            $('mode-banner-text').textContent = '마이크 권한이 차단되었습니다. [권한 설정]에서 허용해 주세요.';
+          }
+          refreshMicStatusUI();
+          return null;
+        }
+      }
+
+      function setupVAD(stream) {
+        try {
+          if (state.vadTimer) clearInterval(state.vadTimer);
+          const ctx = new (window.AudioContext || window.webkitAudioContext)();
+          const src = ctx.createMediaStreamSource(stream);
+          const analyser = ctx.createAnalyser();
+          analyser.fftSize = 256;
+          src.connect(analyser);
+          state.audioCtx = ctx;
+          state.analyser = analyser;
+          const data = new Uint8Array(analyser.frequencyBinCount);
+          state.vadTimer = setInterval(() => {
+            if (state.muted || state.deafened) {
+              if (state.speaking) {
+                state.speaking = false;
+                updateSelfParticipant();
+                broadcastStatus();
+              }
+              return;
+            }
+            analyser.getByteFrequencyData(data);
+            const avg = data.reduce((a, b) => a + b, 0) / data.length;
+            const isSpeakingNow = avg > 16;
+            if (isSpeakingNow !== state.speaking) {
+              state.speaking = isSpeakingNow;
+              updateSelfParticipant();
+              broadcastStatus();
+            }
+          }, 120);
+        } catch (e) {}
+      }
+
+      function applyAudioState() {
+        if (state.localStream) {
+          const enabled = !state.muted && !state.deafened;
+          state.localStream.getAudioTracks().forEach((t) => { t.enabled = enabled; });
+        }
+        // Mute/unmute remote audio elements if deafened
+        document.querySelectorAll('#remote-audio-container audio').forEach((audioEl) => {
+          audioEl.muted = state.deafened;
+        });
+        updateControlsUI();
+        updateSelfParticipant();
+        broadcastStatus();
+      }
+
+      function updateSelfParticipant() {
+        const self = state.participants.get(state.myPeerId);
+        if (self) {
+          self.muted = state.muted;
+          self.deafened = state.deafened;
+          self.speaking = state.speaking;
+          renderParticipants();
+        }
+      }
+
+      function updateControlsUI() {
+        const muteActive = state.muted || state.deafened;
+        const dockStatus = state.deafened ? '소리 끄기 켜짐' : (state.muted ? '음소거됨' : (state.micAvailable ? '마이크 켜짐' : '듣기 전용'));
+        $('dock-status').textContent = dockStatus;
+
+        const mBtns = [$('mute-btn'), $('stage-mute-btn')];
+        mBtns.forEach((b) => {
+          if (!b) return;
+          if (muteActive) {
+            b.classList.add('bg-[#da373c]', 'text-white');
+            b.classList.remove('bg-[#313338]');
+          } else {
+            b.classList.remove('bg-[#da373c]');
+          }
+        });
+
+        const dBtns = [$('deafen-btn'), $('stage-deafen-btn')];
+        dBtns.forEach((b) => {
+          if (!b) return;
+          if (state.deafened) {
+            b.classList.add('bg-[#da373c]', 'text-white');
+            b.classList.remove('bg-[#313338]');
+          } else {
+            b.classList.remove('bg-[#da373c]');
+          }
+        });
+
+        $('mute-icon').setAttribute('data-lucide', muteActive ? 'mic-off' : 'mic');
+        $('stage-mute-icon').setAttribute('data-lucide', muteActive ? 'mic-off' : 'mic');
+        $('deafen-icon').setAttribute('data-lucide', state.deafened ? 'volume-x' : 'headphones');
+        $('stage-deafen-icon').setAttribute('data-lucide', state.deafened ? 'volume-x' : 'headphones');
+        if (window.lucide) lucide.createIcons();
+      }
+
+      // PeerJS Signaling & Mesh Logic
+      function startRoomSession({ isHost, roomId, roomName }) {
+        stopPretest();
+        state.nickname = $('nickname-input').value.trim() || state.nickname;
+        savePrefs();
+        state.isHost = isHost;
+        state.roomId = roomId;
+        state.roomName = roomName || '자유 음성방';
+
+        // Switch UI
+        $('lobby-screen').classList.add('hidden');
+        $('app-screen').classList.remove('hidden');
+        $('sidebar-room-name').textContent = state.roomName;
+        $('stage-room-title').textContent = state.roomName;
+        $('mobile-room-title').textContent = state.roomName;
+        $('sidebar-room-code').textContent = state.roomId;
+        $('dock-nickname').textContent = state.nickname;
+        $('dock-avatar').style.backgroundColor = state.color;
+        $('dock-avatar').textContent = state.nickname.slice(0, 1).toUpperCase();
+
+        initLocalAudio().then(() => {
+          connectPeerJS();
+        });
+      }
+
+      function connectPeerJS() {
+        if (typeof Peer === 'undefined') {
+          setupOfflineFallback('PeerJS 라이브러리를 불러오지 못해 로컬 모드로 실행됩니다.');
+          return;
+        }
+
+        const peerId = state.isHost ? state.roomId : undefined;
+        const peer = new Peer(peerId, {
+          debug: 1,
+          config: {
+            iceServers: [
+              { urls: 'stun:stun.l.google.com:19302' },
+              { urls: 'stun:stun1.l.google.com:19302' }
+            ]
+          }
+        });
+        state.peer = peer;
+
+        peer.on('open', (id) => {
+          state.myPeerId = id;
+          state.participants.set(id, {
+            id,
+            nickname: state.nickname,
+            color: state.color,
+            muted: state.muted,
+            deafened: state.deafened,
+            speaking: false,
+            volume: 100,
+            isSelf: true
+          });
+          $('conn-dot').className = 'w-2 h-2 rounded-full bg-[#23a55a] animate-pulse-soft';
+          $('conn-label').textContent = '음성 연결됨';
+          $('conn-label').className = 'text-xs font-semibold text-[#23a55a] truncate';
+          $('conn-sublabel').textContent = state.isHost ? '방장 (호스트)' : '참가자 연결됨';
+          renderParticipants();
+
+          if (!state.isHost) {
+            // Connect to Host
+            const conn = peer.connect(state.roomId, { reliable: true });
+            setupDataConnection(conn);
+          }
+        });
+
+        peer.on('connection', (conn) => {
+          setupDataConnection(conn);
+        });
+
+        peer.on('call', (call) => {
+          if (state.localStream) {
+            call.answer(state.localStream);
+          } else {
+            call.answer();
+          }
+          setupMediaCall(call);
+        });
+
+        peer.on('error', (err) => {
+          if (err.type === 'unavailable-id' && state.isHost) {
+            showToast('이미 사용 중인 방 코드입니다. 새 코드로 다시 시도하세요.', 'error');
+            leaveRoom();
+          } else if (err.type === 'peer-unavailable') {
+            showToast('해당 초대 코드의 음성방을 찾을 수 없습니다. 방장이 접속 중인지 확인하세요.', 'warn');
+          } else {
+            setupOfflineFallback('클라우드 시그널링에 연결할 수 없어 로컬 미리보기 모드로 전환되었습니다.');
+          }
+        });
+      }
+
+      function setupOfflineFallback(reason) {
+        state.myPeerId = 'local-self';
+        state.participants.set('local-self', {
+          id: 'local-self',
+          nickname: state.nickname,
+          color: state.color,
+          muted: state.muted,
+          deafened: state.deafened,
+          speaking: false,
+          volume: 100,
+          isSelf: true
+        });
+        $('conn-dot').className = 'w-2 h-2 rounded-full bg-[#f0b232]';
+        $('conn-label').textContent = '로컬 모드';
+        $('conn-label').className = 'text-xs font-semibold text-[#f0b232] truncate';
+        $('conn-sublabel').textContent = '시그널링 대기';
+        renderParticipants();
+        showToast(reason, 'warn');
+      }
+
+      function setupDataConnection(conn) {
+        const remoteId = conn.peer;
+        state.dataConns.set(remoteId, conn);
+
+        conn.on('open', () => {
+          conn.send({
+            type: 'hello',
+            peerId: state.myPeerId,
+            nickname: state.nickname,
+            color: state.color,
+            muted: state.muted,
+            deafened: state.deafened,
+            roomName: state.roomName
+          });
+
+          if (state.isHost) {
+            const peerIds = Array.from(state.participants.keys()).filter((id) => id !== remoteId);
+            conn.send({ type: 'peer-list', peers: peerIds, roomName: state.roomName });
+          }
+        });
+
+        conn.on('data', (msg) => {
+          if (!msg || typeof msg !== 'object') return;
+          if (msg.type === 'hello') {
+            if (!state.isHost && msg.roomName) {
+              state.roomName = msg.roomName;
+              $('sidebar-room-name').textContent = state.roomName;
+              $('stage-room-title').textContent = state.roomName;
+              $('mobile-room-title').textContent = state.roomName;
+            }
+            const isNew = !state.participants.has(remoteId);
+            state.participants.set(remoteId, {
+              id: remoteId,
+              nickname: msg.nickname || '친구',
+              color: msg.color || '#00a8fc',
+              muted: !!msg.muted,
+              deafened: !!msg.deafened,
+              speaking: false,
+              volume: 100,
+              isSelf: false
+            });
+            renderParticipants();
+            if (isNew) {
+              appendSystemChat(`${msg.nickname || '친구'}님이 음성방에 입장했습니다.`);
+              if (state.localStream && !state.mediaCalls.has(remoteId) && state.myPeerId > remoteId) {
+                const call = state.peer.call(remoteId, state.localStream);
+                if (call) setupMediaCall(call);
+              }
+            }
+          } else if (msg.type === 'peer-list' && Array.isArray(msg.peers)) {
+            if (msg.roomName) {
+              state.roomName = msg.roomName;
+              $('sidebar-room-name').textContent = state.roomName;
+              $('stage-room-title').textContent = state.roomName;
+              $('mobile-room-title').textContent = state.roomName;
+            }
+            msg.peers.forEach((pid) => {
+              if (pid !== state.myPeerId && !state.dataConns.has(pid)) {
+                const c = state.peer.connect(pid, { reliable: true });
+                setupDataConnection(c);
+                if (state.localStream) {
+                  const call = state.peer.call(pid, state.localStream);
+                  if (call) setupMediaCall(call);
+                }
+              }
+            });
+          } else if (msg.type === 'status') {
+            const p = state.participants.get(remoteId);
+            if (p) {
+              p.muted = !!msg.muted;
+              p.deafened = !!msg.deafened;
+              p.speaking = !!msg.speaking;
+              renderParticipants();
+            }
+          } else if (msg.type === 'chat') {
+            appendChatMessage(msg.nickname || '친구', msg.color || '#00a8fc', msg.text || '', false);
+          }
+        });
+
+        conn.on('close', () => {
+          const p = state.participants.get(remoteId);
+          if (p) appendSystemChat(`${p.nickname}님이 퇴장했습니다.`);
+          state.dataConns.delete(remoteId);
+          state.participants.delete(remoteId);
+          const call = state.mediaCalls.get(remoteId);
+          if (call) { call.close(); state.mediaCalls.delete(remoteId); }
+          const audioEl = document.getElementById('audio-' + remoteId);
+          if (audioEl) audioEl.remove();
+          renderParticipants();
+        });
+      }
+
+      function setupMediaCall(call) {
+        const remoteId = call.peer;
+        state.mediaCalls.set(remoteId, call);
+        call.on('stream', (remoteStream) => {
+          let audioEl = document.getElementById('audio-' + remoteId);
+          if (!audioEl) {
+            audioEl = document.createElement('audio');
+            audioEl.id = 'audio-' + remoteId;
+            audioEl.autoplay = true;
+            audioEl.playsInline = true;
+            $('remote-audio-container').appendChild(audioEl);
+          }
+          audioEl.srcObject = remoteStream;
+          audioEl.muted = state.deafened;
+          const p = state.participants.get(remoteId);
+          if (p) audioEl.volume = (p.volume ?? 100) / 100;
+        });
+        call.on('close', () => {
+          state.mediaCalls.delete(remoteId);
+          const audioEl = document.getElementById('audio-' + remoteId);
+          if (audioEl) audioEl.remove();
+        });
+      }
+
+      function broadcastStatus() {
+        const payload = {
+          type: 'status',
+          muted: state.muted,
+          deafened: state.deafened,
+          speaking: state.speaking
+        };
+        state.dataConns.forEach((conn) => {
+          if (conn.open) conn.send(payload);
+        });
+      }
+
+      // Render Participants
+      function renderParticipants() {
+        const grid = $('participants-grid');
+        grid.innerHTML = '';
+        const list = Array.from(state.participants.values());
+        $('sidebar-member-count').textContent = String(list.length);
+
+        list.forEach((p) => {
+          const card = document.createElement('div');
+          const speakingClass = p.speaking && !p.muted && !p.deafened ? 'speaking-ring border-[#23a55a]' : 'border-[#3f4147]';
+          card.className = `bg-[#2b2d31] rounded-2xl p-5 border-2 ${speakingClass} flex flex-col items-center justify-between gap-4 transition-all duration-150 shadow-lg`;
+
+          const statusBadges = [];
+          if (p.deafened) {
+            statusBadges.push('<span class="px-2 py-0.5 rounded-full bg-[#da373c]/20 text-[#f87171] text-[11px] font-semibold">소리 끔</span>');
+          } else if (p.muted) {
+            statusBadges.push('<span class="px-2 py-0.5 rounded-full bg-[#da373c]/20 text-[#f87171] text-[11px] font-semibold">음소거</span>');
+          } else if (p.speaking) {
+            statusBadges.push('<span class="px-2 py-0.5 rounded-full bg-[#23a55a]/20 text-[#4ade80] text-[11px] font-semibold">말하는 중</span>');
+          } else {
+            statusBadges.push('<span class="px-2 py-0.5 rounded-full bg-[#1e1f22] text-[#949ba4] text-[11px]">대기 중</span>');
+          }
+
+          card.innerHTML = `
+            <div class="w-full flex items-center justify-between">
+              <span class="text-[11px] font-semibold text-[#949ba4]">${p.isSelf ? '나' : '참가자'}</span>
+              ${statusBadges.join('')}
+            </div>
+            <div class="w-20 h-20 rounded-full flex items-center justify-center text-white text-2xl font-bold shadow-inner transition-transform ${p.speaking && !p.muted ? 'scale-105' : ''}"
+                 style="background-color: ${p.color};">
+              ${escapeHtml(p.nickname.slice(0, 1).toUpperCase())}
+            </div>
+            <div class="w-full text-center space-y-2">
+              <div class="font-semibold text-white text-sm truncate">${escapeHtml(p.nickname)}</div>
+              ${!p.isSelf ? `
+                <div class="flex items-center gap-2 px-2">
+                  <i data-lucide="volume-2" class="w-3.5 h-3.5 text-[#949ba4] shrink-0"></i>
+                  <input type="range" min="0" max="100" value="${p.volume ?? 100}" data-peer-vol="${p.id}"
+                    class="w-full accent-[#5865f2] h-1.5 bg-[#1e1f22] rounded-lg cursor-pointer" />
+                </div>
+              ` : '<div class="h-4"></div>'}
+            </div>
+          `;
+          grid.appendChild(card);
+        });
+
+        grid.querySelectorAll('input[data-peer-vol]').forEach((slider) => {
+          slider.addEventListener('input', (e) => {
+            const pid = e.target.getAttribute('data-peer-vol');
+            const val = Number(e.target.value);
+            const p = state.participants.get(pid);
+            if (p) p.volume = val;
+            const audioEl = document.getElementById('audio-' + pid);
+            if (audioEl) audioEl.volume = val / 100;
+          });
+        });
+
+        if (window.lucide) lucide.createIcons();
+      }
+
+      function escapeHtml(str) {
+        return String(str).replace(/[&<>"']/g, (m) => ({
+          '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+        }[m]));
+      }
+
+      // Chat
+      function appendSystemChat(text) {
+        const box = $('chat-messages');
+        const el = document.createElement('div');
+        el.className = 'text-xs text-[#949ba4] italic px-1';
+        el.textContent = text;
+        box.appendChild(el);
+        box.scrollTop = box.scrollHeight;
+      }
+
+      function appendChatMessage(nick, color, text, isSelf) {
+        const box = $('chat-messages');
+        const el = document.createElement('div');
+        el.className = 'flex items-start gap-2.5';
+        el.innerHTML = `
+          <div class="w-7 h-7 rounded-full flex items-center justify-center text-white text-xs font-bold shrink-0 mt-0.5"
+               style="background-color: ${color};">${escapeHtml(nick.slice(0, 1).toUpperCase())}</div>
+          <div class="min-w-0 flex-1">
+            <div class="flex items-baseline gap-2">
+              <span class="text-xs font-semibold text-white">${escapeHtml(nick)}</span>
+              <span class="text-[10px] text-[#949ba4]">${new Date().toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })}</span>
+            </div>
+            <div class="text-sm text-[#dbdee1] break-words">${escapeHtml(text)}</div>
+          </div>
+        `;
+        box.appendChild(el);
+        box.scrollTop = box.scrollHeight;
+        if (!isSelf && $('chat-panel').classList.contains('hidden')) {
+          $('mobile-unread-dot').classList.remove('hidden');
+        }
+      }
+
+      function sendChat(text) {
+        const clean = text.trim();
+        if (!clean) return;
+        appendChatMessage(state.nickname, state.color, clean, true);
+        const payload = {
+          type: 'chat',
+          nickname: state.nickname,
+          color: state.color,
+          text: clean
+        };
+        state.dataConns.forEach((conn) => {
+          if (conn.open) conn.send(payload);
+        });
+      }
+
+      function openInviteModal() {
+        $('modal-invite-code').value = state.roomId;
+        $('modal-invite-link').value = getInviteLink();
+        $('invite-modal').classList.remove('hidden');
+      }
+
+      function leaveRoom() {
+        if (state.vadTimer) { clearInterval(state.vadTimer); state.vadTimer = null; }
+        if (state.localStream) {
+          state.localStream.getTracks().forEach((t) => t.stop());
+          state.localStream = null;
+        }
+        if (state.audioCtx) {
+          try { state.audioCtx.close(); } catch (e) {}
+          state.audioCtx = null;
+        }
+        state.dataConns.forEach((c) => c.close());
+        state.dataConns.clear();
+        state.mediaCalls.forEach((c) => c.close());
+        state.mediaCalls.clear();
+        state.participants.clear();
+        $('remote-audio-container').innerHTML = '';
+        if (state.peer) {
+          try { state.peer.destroy(); } catch (e) {}
+          state.peer = null;
+        }
+        $('app-screen').classList.add('hidden');
+        $('lobby-screen').classList.remove('hidden');
+        $('chat-messages').innerHTML = '<div class="text-xs text-[#949ba4] bg-[#1e1f22]/70 rounded-lg p-2.5">음성방에 입장했습니다. 통화 중 링크나 메시지를 자유롭게 주고받을 수 있습니다.</div>';
+      }
+
+      // Wire events
+      $('nickname-input').addEventListener('input', (e) => {
+        state.nickname = e.target.value.trim() || '사용자';
+        updateAvatarPreview();
+      });
+
+      $('avatar-color-btn').addEventListener('click', () => {
+        const idx = (AVATAR_COLORS.indexOf(state.color) + 1) % AVATAR_COLORS.length;
+        state.color = AVATAR_COLORS[idx];
+        updateAvatarPreview();
+      });
+
+      $('tab-create').addEventListener('click', () => switchLobbyTab('create'));
+      $('tab-join').addEventListener('click', () => switchLobbyTab('join'));
+      $('mic-pretest-btn').addEventListener('click', startPretest);
+      $('pretest-stop-btn').addEventListener('click', stopPretest);
+
+      $('create-room-btn').addEventListener('click', () => {
+        const roomName = $('room-name-input').value.trim() || '자유 음성방';
+        const roomId = generateRoomCode();
+        startRoomSession({ isHost: true, roomId, roomName });
+      });
+
+      $('join-room-btn').addEventListener('click', () => {
+        const parsed = parseRoomCode($('join-code-input').value);
+        if (!parsed) {
+          showToast('초대 코드나 링크를 입력해 주세요.', 'warn');
+          return;
+        }
+        startRoomSession({ isHost: false, roomId: parsed, roomName: '초대된 음성방' });
+      });
+
+      [$('mute-btn'), $('stage-mute-btn')].forEach((btn) => {
+        btn.addEventListener('click', () => {
+          state.muted = !state.muted;
+          applyAudioState();
+        });
+      });
+
+      [$('deafen-btn'), $('stage-deafen-btn')].forEach((btn) => {
+        btn.addEventListener('click', () => {
+          state.deafened = !state.deafened;
+          applyAudioState();
+        });
+      });
+
+      [$('disconnect-btn'), $('stage-leave-btn')].forEach((btn) => {
+        btn.addEventListener('click', leaveRoom);
+      });
+
+      [$('sidebar-invite-btn'), $('open-invite-modal-btn'), $('desktop-invite-btn'), $('mobile-invite-btn'), $('stage-invite-btn')].forEach((btn) => {
+        btn.addEventListener('click', openInviteModal);
+      });
+
+      $('close-invite-modal').addEventListener('click', () => $('invite-modal').classList.add('hidden'));
+      $('invite-modal').addEventListener('click', (e) => {
+        if (e.target === $('invite-modal')) $('invite-modal').classList.add('hidden');
+      });
+
+      $('copy-code-btn').addEventListener('click', () => copyText(state.roomId, '초대 코드'));
+      $('modal-copy-code').addEventListener('click', () => copyText(state.roomId, '초대 코드'));
+      $('modal-copy-link').addEventListener('click', () => copyText(getInviteLink(), '초대 링크'));
+
+      $('retry-mic-btn').addEventListener('click', async () => {
+        const stream = await initLocalAudio();
+        if (stream) showToast('마이크가 연결되었습니다!', 'success');
+        else openMicSettingsModal();
+      });
+      [$('lobby-mic-settings-btn'), $('banner-mic-settings-btn'), $('stage-mic-settings-btn')].forEach((btn) => {
+        if (btn) btn.addEventListener('click', openMicSettingsModal);
+      });
+      $('close-mic-settings-modal').addEventListener('click', () => $('mic-settings-modal').classList.add('hidden'));
+      $('mic-settings-modal').addEventListener('click', (e) => {
+        if (e.target === $('mic-settings-modal')) $('mic-settings-modal').classList.add('hidden');
+      });
+      $('mic-device-select').addEventListener('change', (e) => {
+        state.selectedDeviceId = e.target.value;
+      });
+      $('request-mic-perm-btn').addEventListener('click', async () => {
+        const stream = await initLocalAudio();
+        if (stream) {
+          showToast('마이크 권한이 허용되고 연결되었습니다!', 'success');
+          $('mic-settings-modal').classList.add('hidden');
+        } else {
+          showToast('권한이 차단되어 있습니다. 주소창 왼쪽 아이콘에서 마이크를 허용해 주세요.', 'warn');
+        }
+      });
+
+      function toggleChatPanel() {
+        const panel = $('chat-panel');
+        const isHidden = panel.classList.contains('hidden');
+        if (isHidden) {
+          panel.classList.remove('hidden');
+          panel.classList.add('fixed', 'inset-y-0', 'right-0', 'z-40', 'w-72', 'md:static', 'flex');
+          $('mobile-unread-dot').classList.add('hidden');
+        } else {
+          panel.classList.add('hidden');
+          panel.classList.remove('fixed', 'inset-y-0', 'right-0', 'z-40', 'flex');
+        }
+      }
+
+      $('desktop-chat-toggle').addEventListener('click', () => {
+        const panel = $('chat-panel');
+        panel.classList.toggle('md:flex');
+        panel.classList.toggle('hidden');
+      });
+      $('mobile-chat-toggle').addEventListener('click', toggleChatPanel);
+      $('close-chat-btn').addEventListener('click', toggleChatPanel);
+
+      $('chat-form').addEventListener('submit', (e) => {
+        e.preventDefault();
+        sendChat($('chat-input').value);
+        $('chat-input').value = '';
+      });
+
+      // Auto-detect ?room=xxx invite URL
+      loadPrefs();
+      try {
+        const params = new URLSearchParams(window.location.search);
+        const inviteRoom = params.get('room');
+        if (inviteRoom) {
+          switchLobbyTab('join');
+          $('join-code-input').value = inviteRoom;
+        }
+      } catch (e) {}
+
+      if (window.lucide) lucide.createIcons();
+    })();
+  </script>
+</body>
+</html>
